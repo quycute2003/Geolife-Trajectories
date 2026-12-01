@@ -396,6 +396,88 @@ x-shape[kind="arrow-right"] { clip-path: polygon(0 30%, 60% 30%, 60% 0, 100% 50%
   font:16px/1.5 Inter, Arial, sans-serif; padding:12px 20px; display:none; }
 @media print { html, body { overflow:visible; background:#fff; } #bar, #notes { display:none !important; }
   #stage { position:static; transform:none !important; } #stage > section { position:relative; display:flex !important; page-break-after:always; } }
+
+/* Slide 13 only */
+#cp3-arch h2 { margin-bottom: 27px; }
+#cp3-arch .cp3-sync {
+  align-items: center;
+  background: var(--blue-soft);
+  border-color: #A9DED7;
+  display: grid;
+  gap: 19px;
+  grid-template-columns: 95px 1fr;
+  padding: 11px 20px;
+}
+#cp3-arch .cp3-sync h3 { color: var(--blue-d); font-size: 26px; margin: 0; }
+#cp3-arch .cp3-sync p { color: var(--muted); font-size: 22px; }
+#cp3-arch .cp3-legend { color: var(--blue-d); font-size: 24px; margin: 17px 0 9px; }
+#cp3-arch .cp3-legend code { font-size: .88em; }
+#cp3-arch .cp3-map {
+  display: grid;
+  grid-template-columns: 1fr 26px 1.4fr 26px .82fr 26px 1fr 26px 1.23fr;
+  column-gap: 9px;
+  grid-template-rows: auto 52px auto;
+}
+#cp3-arch .cp3-box { min-width: 0; padding: 12px 16px; border-radius: 12px; }
+#cp3-arch .cp3-box h3 { font-size: 26px; line-height: 1.12; margin: 0 0 7px; }
+#cp3-arch .cp3-box p { font-size: 22px; line-height: 1.23; color: var(--muted); }
+#cp3-arch .cp3-box p + p { margin-top: 5px; }
+#cp3-arch .cp3-box code, #cp3-arch .cp3-sync code { color: var(--dark); font-size: .87em; white-space: nowrap; }
+#cp3-arch .cp3-app { grid-area: 1 / 1; }
+#cp3-arch .cp3-app-link { grid-area: 1 / 2; }
+#cp3-arch .cp3-gateway { grid-area: 1 / 3; }
+#cp3-arch .cp3-enqueue-link { grid-area: 1 / 4; }
+#cp3-arch .cp3-queue { grid-area: 1 / 5; }
+#cp3-arch .cp3-dequeue-link { grid-area: 1 / 6; }
+#cp3-arch .cp3-workers { grid-area: 1 / 7; }
+#cp3-arch .cp3-infer-link { grid-area: 1 / 8; }
+#cp3-arch .cp3-inference { grid-area: 1 / 9; }
+#cp3-arch .cp3-hlink {
+  align-self: center;
+  font-size: 29px;
+  font-weight: 700;
+  color: var(--orange-d);
+  text-align: center;
+}
+#cp3-arch .cp3-gateway-edge, #cp3-arch .cp3-worker-edge {
+  align-items: center;
+  color: var(--blue-d);
+  display: flex;
+  font-size: 20px;
+  font-weight: 600;
+  gap: 14px;
+  justify-content: center;
+  white-space: nowrap;
+}
+#cp3-arch .cp3-gateway-edge { grid-area: 2 / 3; }
+#cp3-arch .cp3-worker-edge { grid-area: 2 / 7; gap: 7px; }
+#cp3-arch .cp3-gateway-edge b, #cp3-arch .cp3-worker-edge b { font-size: 31px; vertical-align: middle; }
+#cp3-arch .cp3-firestore {
+  align-items: center;
+  background: var(--blue-d);
+  border-radius: 14px;
+  color: var(--light);
+  display: grid;
+  gap: 20px;
+  grid-area: 3 / 3 / 4 / 8;
+  grid-template-columns: 1fr auto;
+  padding: 16px 20px;
+}
+#cp3-arch .cp3-firestore h3 { font-size: 34px; line-height: 1.1; margin: 0 0 5px; }
+#cp3-arch .cp3-firestore p { color: #E0F2EF; font-size: 22px; line-height: 1.23; }
+#cp3-arch .cp3-firestore code { font-size: .87em; }
+#cp3-arch .cp3-states { align-items: center; display: flex; gap: 8px; font-size: 20px; }
+#cp3-arch .cp3-states span {
+  background: var(--light);
+  border-radius: 6px;
+  color: var(--blue-d);
+  padding: 5px 8px;
+  white-space: nowrap;
+}
+#cp3-arch .cp3-observe-label { margin-top: 19px; }
+#cp3-arch .cp3-observe { display: grid; grid-template-columns: 1fr 22px 1fr 22px 1fr 22px 1fr; gap: 9px; }
+#cp3-arch .cp3-observe h3 { color: var(--blue-d); font-size: 24px; }
+#cp3-arch .cp3-observe p { font-size: 20px; }
 </style></head><body>
 <div id="stage">
 <section id="cover" class="dark" style="justify-content:space-between">
@@ -570,34 +652,85 @@ x-shape[kind="arrow-right"] { clip-path: polygon(0 30%, 60% 30%, 60% 0, 100% 50%
 <section id="cp3-arch">
 <p class="eyebrow">CP3 · Kiến trúc</p>
 <h2>Hai luồng: phục vụ request và giám sát</h2>
-<p class="txt" style="margin-bottom:12px"><b style="color:var(--blue-d)">① Đường đi của request</b></p>
-<div class="flow" style="align-items:stretch">
-<div class="card" style="--i:0; flex:0.7; display:flex; flex-direction:column; justify-content:center"><h3>App</h3><p class="txt">Gửi mã khách</p></div>
-<div style="display:flex; align-items:center"><x-shape kind="arrow-right" class="arrow"></x-shape></div>
-<div style="flex:2; display:flex; flex-direction:column; gap:12px">
-<div class="card blue" style="--i:1; padding:16px 24px"><p class="txt"><b>Sync:</b> vào thẳng Kourier (cổng vào), chờ đến khi có kết quả</p></div>
-<div class="card orange" style="--i:2; padding:16px 24px"><p class="txt"><b>Async</b> trả <code>job_id</code>. Cổng giữ hàng chờ 64 chỗ trong RAM và chạy hai bộ xử lý.</p>
-<div style="display:flex; align-items:center; gap:12px; margin-top:12px">
-<x-shape kind="arrow-right" class="arrow" style="width:32px; height:18px"></x-shape>
-<div style="background:var(--light); border:1px solid #F3D9A0; border-radius:10px; padding:8px 12px"><p class="txt"><b>Firestore</b> lưu trạng thái và kết quả theo mã việc</p></div>
-</div></div>
+
+<div class="cp3-sync card">
+  <h3>Sync</h3>
+  <p>App gửi <code>POST /v2/locations/infer</code> qua Kourier vào dịch vụ GeoLife và chờ kết quả trên cùng kết nối.</p>
 </div>
-<div style="display:flex; align-items:center"><x-shape kind="arrow-right" class="arrow"></x-shape></div>
-<div class="card" style="--i:3; flex:1.1; display:flex; flex-direction:column; justify-content:center"><h3>Dịch vụ GeoLife</h3><p class="txt">Knative tự bật/tắt bản sao</p></div>
-<div style="display:flex; align-items:center"><x-shape kind="arrow-right" class="arrow"></x-shape></div>
-<div class="card solid" style="--i:4; flex:0.9; display:flex; flex-direction:column; justify-content:center"><h3>Cloud SQL</h3><p class="txt">Lịch sử GPS</p></div>
+
+<p class="cp3-legend"><strong>Async</strong> · App nhận mã việc, rồi tra cứu trạng thái bằng mã đó</p>
+<div class="cp3-map" aria-label="Luồng gửi việc, xử lý và tra cứu ở Firestore">
+  <div class="card cp3-box cp3-app">
+    <h3>App</h3>
+    <p>Gửi việc và nhận <code>job_id</code>.</p>
+    <p>Hỏi trạng thái mỗi <strong>0,2 giây</strong> ngay khi có mã.</p>
+  </div>
+  <span class="cp3-hlink cp3-app-link" aria-hidden="true">⇄</span>
+  <div class="card orange cp3-box cp3-gateway">
+    <h3>Cổng Async</h3>
+    <p><code>POST /v2/jobs/infer</code></p>
+    <p>Ghi việc, xếp hàng rồi trả <code>202</code> kèm <code>job_id</code>.</p>
+    <p><code>GET /v2/jobs/{job_id}</code> để tra cứu.</p>
+  </div>
+  <span class="cp3-hlink cp3-enqueue-link" aria-hidden="true">→</span>
+  <div class="card orange cp3-box cp3-queue">
+    <h3>Hàng chờ RAM</h3>
+    <p><strong>64 chỗ</strong> trong một pod GKE.</p>
+  </div>
+  <span class="cp3-hlink cp3-dequeue-link" aria-hidden="true">→</span>
+  <div class="card orange cp3-box cp3-workers">
+    <h3>Hai bộ xử lý</h3>
+    <p>Lấy việc khỏi hàng chờ và gọi API suy luận nội bộ.</p>
+  </div>
+  <span class="cp3-hlink cp3-infer-link" aria-hidden="true">→</span>
+  <div class="card cp3-box cp3-inference">
+    <h3>GeoLife trên Knative</h3>
+    <p>Dùng chung cho Sync và Async. Knative tự bật/tắt bản sao theo tải.</p>
+    <p>Đọc lịch sử GPS hoặc kết quả tính sẵn từ Cloud SQL.</p>
+  </div>
+
+  <div class="cp3-gateway-edge">
+    <span><b aria-hidden="true">↓</b> Ghi <code>queued</code></span>
+    <span><b aria-hidden="true">↕</b> Đọc theo <code>job_id</code></span>
+  </div>
+  <div class="cp3-worker-edge"><b aria-hidden="true">↓</b> Ghi trạng thái và kết quả</div>
+  <div class="cp3-firestore">
+    <div>
+      <h3>Firestore</h3>
+      <p>Mỗi <code>job_id</code> là khóa của một bản ghi chứa trạng thái và kết quả hoặc lỗi.</p>
+    </div>
+    <div class="cp3-states" aria-label="Trạng thái từ chờ đến chạy và hoàn tất">
+      <span><code>queued</code></span><b aria-hidden="true">→</b>
+      <span><code>running</code></span><b aria-hidden="true">→</b>
+      <span><code>succeeded</code> / <code>failed</code></span>
+    </div>
+  </div>
 </div>
-<p class="txt" style="margin:36px 0 12px"><b style="color:var(--blue-d)">② Đường đi của giám sát</b> · mỗi request ở trên ghi lại 1 dòng log</p>
-<div class="flow" style="align-items:stretch">
-<div class="card" style="--i:5; flex:1"><h3>Log</h3><p class="txt">Thời gian, kết quả; không GPS</p></div>
-<div style="display:flex; align-items:center"><x-shape kind="arrow-right" class="arrow"></x-shape></div>
-<div class="card" style="--i:6; flex:1"><h3>Chỉ số</h3><p class="txt">4 chỉ số, bảng theo dõi</p></div>
-<div style="display:flex; align-items:center"><x-shape kind="arrow-right" class="arrow"></x-shape></div>
-<div class="card orange" style="--i:7; flex:1"><h3>Cảnh báo</h3><p class="txt">Chậm, lỗi, dữ liệu xấu</p></div>
-<div style="display:flex; align-items:center"><x-shape kind="arrow-right" class="arrow"></x-shape></div>
-<div class="card solid" style="--i:8; flex:1"><h3>Người trực</h3><p class="txt">Mở runbook, quyết định</p></div>
+
+<p class="cp3-legend cp3-observe-label"><strong>Giám sát</strong></p>
+<div class="cp3-observe" aria-label="Luồng giám sát">
+  <div class="card cp3-box">
+    <h3>Cloud Logging</h3>
+    <p>Log suy luận và việc hoàn tất. Không ghi tọa độ hay <code>user_id</code>.</p>
+  </div>
+  <span class="cp3-hlink" aria-hidden="true">→</span>
+  <div class="card cp3-box">
+    <h3>Cloud Monitoring</h3>
+    <p>Số yêu cầu, độ trễ, chờ hàng và lỗi máy chủ.</p>
+  </div>
+  <span class="cp3-hlink" aria-hidden="true">→</span>
+  <div class="card cp3-box">
+    <h3>Cảnh báo</h3>
+    <p>Chậm, lỗi và dấu hiệu dữ liệu thay đổi.</p>
+  </div>
+  <span class="cp3-hlink" aria-hidden="true">→</span>
+  <div class="card cp3-box">
+    <h3>Người trực</h3>
+    <p>Dùng hướng dẫn vận hành để xử lý.</p>
+  </div>
 </div>
-<aside>Slide này là bản đồ cho phần CP3. Luồng 1 nối tiếp kiến trúc CP2: Knative vẫn tự bật/tắt bản sao và chia request canary; CP3 thêm cổng Async geolife-async trên GKE. Bản đo 01/12 chạy một pod với hai bộ xử lý. App gửi POST /v2/jobs/infer, nhận job_id và hỏi lại mỗi 0,2 giây. Cổng ghi trạng thái và kết quả vào Firestore qua Workload Identity. Hai bộ xử lý gọi cùng dịch vụ GeoLife nội bộ với Sync. Khi pod dừng, việc trong hàng chờ RAM bị mất. Kết quả đã ghi vẫn tra được theo job_id cho tới hạn. Bản đo 26/11 dùng hàng chờ trong RAM của 1 pod. Kourier chỉ mở trong cụm (ClusterIP); mỗi pod dịch vụ có thêm container queue-proxy do Knative gắn để giới hạn 1 request một lúc. Luồng 2 là phần mới: log JSON gửi về Cloud Logging, tạo 4 chỉ số trên Cloud Monitoring, 3 nhóm cảnh báo; khi cảnh báo bật, người trực làm theo runbook: quay về bản cũ nếu chỉ bản mới bị, điều tra dữ liệu nếu cả hai bản cùng bị.</aside>
+
+<aside>Luồng phục vụ nối tiếp kiến trúc CP2. Kourier mở trong cụm, Knative hỗ trợ chia lưu lượng khi thử bản mới và mỗi pod suy luận xử lý một yêu cầu cùng lúc. CP3 thêm cổng geolife-async trên GKE. Lượt đo 01/12 chạy một pod với hàng chờ RAM 64 chỗ và hai bộ xử lý. Ở POST, cổng giữ chỗ rồi ghi queued trong bộ sưu tập geolife_async_jobs trên Firestore. Khóa bản ghi là job_id. Cổng chỉ trả HTTP 202 sau khi ghi thành công và đưa việc vào hàng. Hai bộ xử lý lấy việc, giải phóng chỗ chờ, ghi running, gọi POST /v2/locations/infer qua địa chỉ Knative nội bộ rồi ghi succeeded hoặc failed cùng kết quả hoặc lỗi. App có thể bắt đầu hỏi ngay sau khi nhận mã bằng GET /v2/jobs/{job_id}, cứ 0,2 giây một lần trong phép đo. Mỗi lượt hỏi đi qua cổng Async để đọc Firestore. Cổng đọc và ghi Firestore qua REST với Workload Identity. Hàng đầy trả 503 queue_full. Khi Firestore không truy cập được, cổng trả 503 job_store_unavailable. Nếu pod khởi động lại, các việc còn chờ trong RAM bị mất. Kết quả đã lưu vẫn đọc được tới hạn mặc định 24 giờ kể từ lúc tạo bản ghi. Bản đo 26/11 lưu kết quả trong RAM. Cloud Logging nhận log API suy luận và log việc Async hoàn tất. Cloud Monitoring tổng hợp bốn chỉ số phục vụ và theo dõi các tín hiệu dữ liệu thay đổi. Người trực dùng runbook để quyết định quay về bản cũ hay điều tra dữ liệu.</aside>
 </section>
 <section id="serving-design">
 <p class="eyebrow">CP3 · Tuần 5A · Thiết kế</p>

@@ -3,6 +3,11 @@
 Dự án dùng dữ liệu GPS GeoLife để suy luận vị trí có thể là nhà, nơi làm việc
 và các địa điểm thường ghé (POI).
 
+## Slide báo cáo cuối kỳ
+
+Bộ slide CP1–CP3 gồm 27 trang, lưu trong `docs/`. Tải tệp HTML và mở bằng trình duyệt.
+Dùng phím mũi tên để chuyển trang và phím **N** để xem ghi chú. [Tải slide HTML](docs/GeoLife-BaoCao-CuoiKy-CP1-CP3.html)
+
 ## Pipeline
 
 `GPS thô → làm sạch → phát hiện lần dừng → gom địa điểm → suy luận theo thời gian`
