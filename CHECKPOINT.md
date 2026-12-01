@@ -1,6 +1,6 @@
 # Checkpoint dự án — GeoLife Home / Office / POI
 
-Cập nhật **2026-11-28**, Asia/Saigon. File này bàn giao ngữ cảnh sang chat mới.
+Cập nhật **2026-12-01**, Asia/Saigon. File này bàn giao ngữ cảnh sang chat mới.
 Đọc file này trước, sau đó xem code/artifacts liên quan đến yêu cầu mới. Một số mục trong
 PLAN/reports là nhật ký lịch sử; không coi trạng thái subset hoặc yêu cầu cũ là trạng thái hiện tại.
 
@@ -11,9 +11,15 @@ PLAN/reports là nhật ký lịch sử; không coi trạng thái subset hoặc 
   triển khai Knative Revision `geolife-inference-cp3` (`dbscan-v1`) và `geolife-async` (ClusterIP,
   `ASYNC_WORKERS=2`, `max_queue=64`). Chạy đủ **24/24 ô** (4 workload `117`, `101`, `125`, `153` ×
   concurrency `1, 4, 8`; 432 request + 8 warm-up, **0 lỗi, 0 timeout**):
-  - Precomputed `153`: Sync đạt **17,10 req/s** (`p95 = 463,5 ms`) > Async `9,92 req/s`.
-  - Long `125` ở `C=8`: Sync 12/12 vượt 10 s (`p95 = 28,84 s`); Async trả `202` trong **`p95 = 300,7 ms`**
-    và giữ `processing p50 = 6,05 s`, nhưng `queue_wait p50 = 19,03 s` đẩy `job_e2e p95 = 38,76 s`.
+  - Mốc 26/11, mẫu tính sẵn `153` ở 8 yêu cầu đồng thời: p95 tại máy gửi là **0,46 giây Sync**
+    và **0,80 giây Async**, thông lượng lần lượt **17,10** và **9,92 lượt/giây**.
+  - Mẫu dài `125` ở cùng mức tải: p95 tại máy gửi là **28,84 giây Sync** và **39,21 giây Async**.
+    Trong pod Async, p50 chờ hàng là **19,03 giây**.
+  - Bản Firestore giữ hàng chờ RAM 64 chỗ với hai bộ xử lý. Trạng thái và kết quả tra bằng `job_id`.
+    Đo lại trên GKE ngày 01/12 đủ 24 nhóm. Async hoàn tất **216/216**. Sync hoàn tất **215/216**,
+    có 1 lượt quá hạn 30 giây ở mẫu dài khi có 8 yêu cầu đồng thời. p95 tại máy gửi ở nhóm này là
+    **28,87 giây Sync** trên 11 lượt thành công và **38,85 giây Async** trên 12 lượt.
+    Dữ liệu `artifacts/cp3/cp3_gke_benchmark_firestore.json`.
   - [Báo cáo Serving Benchmark](reports/cp3/serving_benchmark.md) · `artifacts/cp3/cp3_gke_benchmark.json`.
 - **Tuần 5B · Google Cloud Observability (Cloud Logging + Cloud Monitoring + Alerting):**
   - Structured JSON logs + `GET /metrics` xác minh **`privacy_clean = true`** (0 tọa độ GPS, 0 `user_id`).

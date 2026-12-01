@@ -56,7 +56,7 @@ flowchart TD
    - `duration_ms` server nhỏ nhưng client chậm: **Knative cold start** (`min-scale: 0`) hoặc Activator xếp hàng.
 2. **Hành động khắc phục:**
    - Nếu mới promote/canary và chỉ Revision mới chậm: **Rollback ngay** (mục 4).
-   - Nếu do burst lịch sử dài (`20k_to_100k`): chuyển client nặng sang nhánh **Async** (`POST /v2/jobs/infer`) hoặc mở rộng bảng `geolife_precomputed_inference` cho nhóm user dài; tăng `ASYNC_WORKERS` lên `3–4` nếu còn dư vCPU.
+   - Nếu tải lịch sử dài tăng đột biến (`20k_to_100k`), kiểm tra CPU, Cloud SQL và thời gian chờ hàng trước khi điều chỉnh tài nguyên.
    - Nếu yêu cầu SLA chặt < 10 s cả cho request đầu sau thời gian rảnh: nâng `autoscaling.knative.dev/min-scale: "1"` (chấp nhận tăng chi phí giữ 1 pod thường trực).
 
 ### 3.2 Sự cố Lỗi 5xx / 503 (`GeoLife CP3 · Server 5xx Errors Detected`)
@@ -64,8 +64,16 @@ flowchart TD
 1. **Chẩn đoán:** lọc `severity="ERROR"` trên Cloud Logging và kiểm tra `jsonPayload.error_code`:
    - `history_unavailable` (503): Cloud SQL không truy cập được, sai Secret `geolife-postgres`, hoặc hết kết nối DB.
    - `queue_full` (503 ở `geolife-async`): hàng đợi đạt trần `ASYNC_MAX_QUEUE_SIZE=64` → backpressure đang bảo vệ cụm.
+   - `job_store_unavailable` (503 ở `geolife-async`): cổng Async không đọc hoặc ghi được Firestore. Việc có thể
+     ở `queued` hoặc `running` quá thời gian chờ nếu lỗi đã xảy ra sau khi trả `job_id`.
    - `internal_error` (500): lỗi code trong bản triển khai mới.
 2. **Hành động:** kiểm tra pod & sự kiện K8s (`kubectl -n geolife-knative get pods,events`), trạng thái Cloud SQL (`gcloud sql instances describe geolife-cp2-pg`); nếu lỗi `500` xuất hiện sau phát hành mới → **Rollback ngay**.
+3. **Với lỗi Firestore.** Trong Cloud Shell, kiểm tra `/health` báo `job_store=firestore`, xem
+   `gcloud firestore databases describe --database='(default)'` để xác nhận chế độ Native và vùng,
+   rồi đối chiếu quyền `roles/datastore.user` của tài khoản Kubernetes `geolife-async`.
+   Tìm sự kiện `async_job_store_error` trong Cloud Logging. Trường `phase` cho biết lỗi xảy ra khi
+   ghi `running` hay khi ghi trạng thái cuối. Nếu việc vẫn kẹt sau khi Firestore hoạt động lại,
+   kiểm tra thời điểm pod khởi động lại. Hàng chờ trong RAM mất khi pod dừng.
 
 ### 3.3 Sự cố Drift đầu vào hoặc `unknown` tăng mạnh (`GeoLife CP3 · Output Drift`)
 

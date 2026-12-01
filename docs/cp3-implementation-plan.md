@@ -4,9 +4,8 @@ Cập nhật **2026-11-26**. Kế hoạch triển khai **Tuần 5 và Tuần 6 (
 cụm GKE hiện có (`geolife-cp2`, `asia-southeast1-b`, namespace `geolife-knative`, Cloud SQL
 `geolife-cp2-pg` với snapshot `geolife-1.3-full-v1`).
 
-> **Nguyên tắc chi phí và phạm vi:** chạy toàn bộ thí nghiệm CP3 trên hạ tầng GKE + Cloud SQL +
-> Cloud NAT đã có từ CP2, **không tạo thêm dịch vụ GCP tính phí mới** (không Cloud Load Balancer,
-> không Memorystore/Pub/Sub ngoài cụm). Giữ nguyên CP2 image digest làm mốc đối chứng khi cần.
+> **Phạm vi phép đo 26/11.** Dùng hạ tầng GKE, Cloud SQL và Cloud NAT từ CP2. Kourier mở trong
+> cụm và cổng Async giữ hàng chờ trong RAM. Giữ digest của image CP2 để đối chiếu khi cần.
 
 ```mermaid
 flowchart TD
@@ -70,7 +69,7 @@ Tất cả lượt đo dùng cùng cụm GKE `geolife-cp2`, cùng snapshot `geol
 - [x] Bổ sung đo thời gian phía server (`X-GeoLife-Server-Ms`, `X-GeoLife-DB-Ms`, `X-GeoLife-Pipeline-Ms`) + triển khai `geolife-inference-cp3` và `geolife-async` lên cụm GKE `geolife-cp2` từ Artifact Registry digest `@sha256:9fae6d05...`.
 - [x] Chạy benchmark Sync vs Async trên cụm GKE theo đủ ma trận workload (`117`, `101`, `125`, `153`) × concurrency (`1`, `4`, `8`), lưu JSON 24 ô + 8 warm-up tại `artifacts/cp3/cp3_gke_benchmark.json` (432 lượt đo, 0 lỗi, 0 timeout).
 - [x] Vẽ 3 biểu đồ và phân tích trade-offs trong `reports/cp3/serving_benchmark.md` (phân bố p95, throughput, phân rã `DB`/`Pipeline`/`Overhead` vs `Queue Wait`/`Processing`).
-- [x] Giải thích rõ trade-offs: Sync thắng tuyệt đối cho tác vụ nhanh/precomputed (`153`: 17,10 req/s, p95 463,5 ms); Async trả `202` trong ~200–300 ms trên mọi burst và giảm tranh chấp CPU/DB ở C=4, nhưng `job_e2e` chậm hơn Sync ở C=8 với `W=2` worker do `queue_wait` tăng.
+- [x] Đo và đối chiếu p95 tại máy gửi. Ở mốc 26/11 với 8 yêu cầu đồng thời, mẫu tính sẵn `153` mất 0,46 giây Sync và 0,80 giây Async. Mẫu dài `125` mất 28,84 giây Sync và 39,21 giây Async.
 
 ---
 

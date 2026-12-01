@@ -1,0 +1,5 @@
+steps:
+  - name: gcr.io/cloud-builders/docker
+    env: ["DOCKER_BUILDKIT=1"]
+    args: ["build", "--platform", "linux/amd64", "--target", "postgres", "-t", "${_IMAGE}", "."]
+images: ["${_IMAGE}"]

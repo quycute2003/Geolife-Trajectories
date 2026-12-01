@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 import json
 import math
+import re
 import socket
 import subprocess
 from time import monotonic, sleep
@@ -19,6 +20,7 @@ WORKLOADS = (
 )
 CONCURRENCIES = (1, 4, 8)
 OPENER = build_opener(ProxyHandler({}))
+PRIVATE_FIELDS = re.compile(r'"(?:latitude|longitude|lat|lon|user_id)"\s*:', re.IGNORECASE)
 
 
 def percentile_nr(values: list[float], p: float) -> float | None:
@@ -38,6 +40,27 @@ def summarize(values: list[float]) -> dict:
         "p95_ms": percentile_nr(values, 0.95),
         "max_ms": round(max(values), 1),
     }
+
+
+def breakdown_at_p50(mode: str, samples: list[dict]) -> dict | None:
+    if not samples:
+        return None
+    if mode == "sync":
+        total_key, first_key, second_key = "client_e2e_ms", "db_ms", "pipeline_ms"
+    else:
+        total_key, first_key, second_key = "client_poll_e2e_ms", "queue_wait_ms", "processing_ms"
+    ordered = sorted(samples, key=lambda sample: sample[total_key])
+    sample = ordered[math.ceil(len(ordered) * 0.5) - 1]
+    total, first, second = sample[total_key], sample.get(first_key), sample.get(second_key)
+    if first is None or second is None or not all(math.isfinite(v) and v >= 0 for v in (total, first, second)):
+        return None
+    other = total - first - second
+    if other < -0.1:
+        return None
+    # All inputs are rounded by their producers. Reconcile at most 0.1 ms of rounding.
+    first = min(first, total)
+    second = min(second, total - first)
+    return {total_key: total, first_key: first, second_key: second, "other_ms": total - first - second}
 
 
 def _float_header(headers, name: str) -> float | None:
@@ -200,6 +223,7 @@ def run_cell(mode: str, workload: dict, concurrency: int, args) -> dict:
         "timeouts": timeouts,
         "wall_seconds": round(wall_s, 3),
         "throughput_rps": round(len(ok_items) / wall_s, 3) if wall_s > 0 else 0.0,
+        "breakdown_p50": breakdown_at_p50(mode, ok_items),
         "first_error": errors[0].get("error") if errors else None,
     }
     if mode == "sync":
@@ -217,7 +241,7 @@ def run_cell(mode: str, workload: dict, concurrency: int, args) -> dict:
         cell["job_e2e"] = summarize([r["job_e2e_ms"] for r in ok_items if r.get("job_e2e_ms") is not None])
         cell["client_poll_e2e"] = summarize([r["client_poll_e2e_ms"] for r in ok_items if r.get("client_poll_e2e_ms") is not None])
 
-    p95_key = cell["client_e2e"]["p95_ms"] if mode == "sync" else cell["job_e2e"]["p95_ms"]
+    p95_ms = cell["client_e2e" if mode == "sync" else "client_poll_e2e"]["p95_ms"]
     extra = (
         f"submit_p95={cell['submit']['p95_ms']}ms qwait_p95={cell['queue_wait']['p95_ms']}ms proc_p95={cell['processing']['p95_ms']}ms"
         if mode == "async"
@@ -225,10 +249,21 @@ def run_cell(mode: str, workload: dict, concurrency: int, args) -> dict:
     )
     print(
         f"[{mode:5s}] {workload['name']:11s} C={concurrency} -> ok={cell['success']}/{n} "
-        f"err={cell['errors']} to={timeouts} rps={cell['throughput_rps']:.2f} p95={p95_key}ms ({extra})",
+        f"err={cell['errors']} to={timeouts} rps={cell['throughput_rps']:.2f} client_p95={p95_ms}ms ({extra})",
         flush=True,
     )
     return cell
+
+
+def kubectl_text(namespace: str, *args: str) -> str | None:
+    try:
+        result = subprocess.run(
+            ["kubectl", "-n", namespace, *args], capture_output=True, text=True, encoding="utf-8",
+            errors="replace", check=True, timeout=15,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return result.stdout
 
 
 def inspect_pod_logs_privacy(namespace: str) -> dict:
@@ -236,15 +271,8 @@ def inspect_pod_logs_privacy(namespace: str) -> dict:
     for label, selector in (
         ("sync", "serving.knative.dev/service=geolife-inference"),
         ("async", "app=geolife-async"),
-        ("async_worker", "app=geolife-async-worker"),  # Pub/Sub backend: completion logs come from workers
     ):
-        try:
-            raw = subprocess.run(
-                ["kubectl", "-n", namespace, "logs", "-l", selector, "--tail=30", "--all-containers=false"],
-                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=False, timeout=15,
-            ).stdout
-        except Exception:
-            raw = ""
+        raw = kubectl_text(namespace, "logs", "-l", selector, "--tail=30", "--all-containers=false") or ""
         json_lines = []
         for line in raw.splitlines():
             line = line.strip()
@@ -253,13 +281,10 @@ def inspect_pod_logs_privacy(namespace: str) -> dict:
                     json_lines.append(json.loads(line))
                 except ValueError:
                     pass
-        leaked = any(
-            word in raw.lower() for word in ('"latitude"', '"longitude"', '"user_id"')
-        )
+        leaked = PRIVATE_FIELDS.search(raw) is not None
         checks[label] = {
             "structured_json_lines": len(json_lines),
-            "privacy_clean": not leaked,
-            "sample": json_lines[-1] if json_lines else None,
+            "privacy_clean": False if leaked else (True if json_lines else None),
         }
     return checks
 
@@ -294,6 +319,16 @@ def main() -> None:
 
     sync_url = f"http://127.0.0.1:{args.sync_port}/v2/locations/infer"
     async_base = f"http://127.0.0.1:{args.async_port}"
+    status, health, _, _ = http_json(f"{async_base}/health")
+    if status != 200:
+        parser.error("Async health check failed.")
+    report["async_health"] = {key: health.get(key) for key in ("job_store", "workers", "max_queue_size")}
+    report["async_image"] = kubectl_text(
+        args.namespace, "get", "deployment/geolife-async", "-o", "jsonpath={.spec.template.spec.containers[0].image}",
+    )
+    report["sync_revision"] = kubectl_text(
+        args.namespace, "get", "ksvc/geolife-inference", "-o", "jsonpath={.status.latestReadyRevisionName}",
+    )
 
     print("=== Warm-up Sync & Async ===", flush=True)
     for w in WORKLOADS:
@@ -302,7 +337,7 @@ def main() -> None:
         print(f"  warmup sync  {w['name']:11s}: ok={ws['ok']} ms={ws.get('client_e2e_ms')} model={ws.get('model')}", flush=True)
         wa = call_async_once(async_base, w["user_id"], args.snapshot, poll_interval_s=0.2, poll_timeout_s=90.0)
         report["warmups"]["async"][w["name"]] = wa
-        print(f"  warmup async {w['name']:11s}: ok={wa['ok']} job_e2e={wa.get('job_e2e_ms')}ms qwait={wa.get('queue_wait_ms')}ms", flush=True)
+        print(f"  warmup async {w['name']:11s}: ok={wa['ok']} client_ms={wa.get('client_poll_e2e_ms')}ms", flush=True)
 
     print("=== Running Sync vs Async Benchmark Matrix ===", flush=True)
     for w in WORKLOADS:
