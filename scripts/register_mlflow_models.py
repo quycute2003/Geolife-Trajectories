@@ -137,24 +137,43 @@ def register(args, requirements):
                 raise ValueError(f"CLI metadata does not match this release: {path}")
             expected_hashes[f"{model_version}/{path.name}"] = file_sha256(path)
 
-    image_id = None
-    if not args.skip_image_inspect:
+    image_id = args.image_digest
+    if not image_id and "@sha256:" in args.image:
+        image_id = "sha256:" + args.image.split("@sha256:", 1)[1]
+    if not image_id and not args.skip_image_inspect:
         image_id = command("docker", "image", "inspect", args.image, "--format", "{{.Id}}")
+    serving_snapshot = args.serving_snapshot or snapshot_id
+    cloud_evidence = None
+    if args.cloud_verification:
+        cloud_evidence = json.loads(args.cloud_verification.read_text(encoding="utf-8"))
     source_files = {str(path.relative_to(ROOT)).replace("\\", "/"): file_sha256(path)
                     for path in sorted((ROOT / "src" / "geolife_inference").glob("*.py"))}
     for relative in ["scripts/mlflow_geolife_model.py", "scripts/register_mlflow_models.py", "pyproject.toml", "uv.lock"]:
         source_files[relative] = file_sha256(ROOT / relative)
     common = {
         "pipeline_version": __version__, "config": config.to_dict(), **config.version_metadata(),
-        "data_snapshot_id": snapshot_id, "snapshot_sha256": file_sha256(args.snapshot),
+        "data_snapshot_id": serving_snapshot, "verification_snapshot_id": snapshot_id,
+        "snapshot_sha256": file_sha256(args.snapshot),
         "snapshot_user_points": counts, "expected_cli_sha256": expected_hashes,
         "git_commit": command("git", "rev-parse", "HEAD"),
         "git_dirty": bool(command("git", "status", "--porcelain")),
         "source_files_sha256": source_files, "source_sha256": json_sha256(source_files),
         "image": args.image, "image_id": image_id,
-        "deployment_binding": "declared; cluster and image contents have not been inspected for source parity",
+        "deployment_binding": (
+            "gke_verified_api_and_declared_bundle"
+            if cloud_evidence else
+            "declared; cluster and image contents have not been inspected for source parity"
+        ),
         "pip_requirements": requirements,
     }
+    if args.cloud_git_commit:
+        common["cloud_git_commit"] = args.cloud_git_commit
+    if args.knative_namespace:
+        common["knative_namespace"] = args.knative_namespace
+    if cloud_evidence:
+        common["gke_context"] = cloud_evidence.get("context")
+        common["cloud_verified_at"] = cloud_evidence.get("timestamp_utc")
+        common["cloud_verification_sha256"] = file_sha256(args.cloud_verification)
     mlflow.set_tracking_uri(args.tracking_uri)
     mlflow.set_registry_uri(args.tracking_uri)
     mlflow.set_experiment(args.experiment)
@@ -164,7 +183,8 @@ def register(args, requirements):
     report = {"tracking_uri": args.tracking_uri, "registered_model": args.name,
               "created_at": datetime.now(timezone.utc).isoformat(), "models": []}
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    print(f"Verifying all {len(users)} users / {sum(counts.values())} GPS points in snapshot {snapshot_id}.", flush=True)
+    print(f"Verifying all {len(users)} users / {sum(counts.values())} GPS points in snapshot {snapshot_id} "
+          f"(serving snapshot: {serving_snapshot}).", flush=True)
     existing = list(client.search_model_versions(f"name = '{args.name}'"))
     with TemporaryDirectory(prefix="geolife-registry-") as directory:
         work = Path(directory)
@@ -174,11 +194,20 @@ def register(args, requirements):
             manifest = {**common, "model_version": model_version, "knative_revision": revision}
             fingerprint = json_sha256(manifest)
             tags = {key: str(manifest[key]) for key in ("model_version", "pipeline_version", "config_version", "config_sha256",
-                                                       "data_snapshot_id", "snapshot_sha256", "git_commit", "source_sha256",
-                                                       "knative_revision", "git_dirty", "image")}
-            tags.update(bundle_sha256=fingerprint, deployment_binding="declared", parity_scope="all users in packaged SQLite snapshot")
+                                                       "data_snapshot_id", "verification_snapshot_id", "snapshot_sha256",
+                                                       "git_commit", "source_sha256", "knative_revision", "git_dirty", "image")}
+            tags.update(
+                bundle_sha256=fingerprint,
+                deployment_binding="gke_verified" if cloud_evidence else "declared",
+                parity_scope="all users in packaged SQLite verification snapshot" + (
+                    " + GKE API full-JSON parity (101, 153)" if cloud_evidence else ""
+                ),
+            )
             if image_id:
                 tags["image_id"] = image_id
+            for extra_key in ("cloud_git_commit", "knative_namespace", "gke_context", "cloud_verified_at"):
+                if manifest.get(extra_key):
+                    tags[extra_key] = str(manifest[extra_key])
             reused = next((item for item in existing if item.tags.get("bundle_sha256") == fingerprint
                            and item.tags.get("cli_parity") == "passed" and item.status == "READY"), None)
             if reused:
@@ -191,6 +220,8 @@ def register(args, requirements):
                     run_id = run.info.run_id
                     mlflow.log_params({"model_version": model_version, **config.to_dict()})
                     mlflow.log_dict(manifest, "release/manifest.json")
+                    if args.cloud_verification:
+                        mlflow.log_artifact(str(args.cloud_verification), "validation")
                     for user_id in users:
                         mlflow.log_artifact(str(args.expected_root / model_version / f"{user_id}-{model_version}.json"), "reference_cli")
                     manifest_path = work / f"{model_version}.json"
@@ -227,8 +258,13 @@ def main():
     parser.add_argument("--name", default="geolife-home-office")
     parser.add_argument("--experiment", default="geolife-cp2")
     parser.add_argument("--snapshot", type=Path, default=ROOT / "artifacts/cp2/sqlite/geolife.sqlite3")
+    parser.add_argument("--serving-snapshot", help="Serving snapshot ID when the cluster serves a larger DB than the packaged verification SQLite")
     parser.add_argument("--expected-root", type=Path, default=ROOT / "artifacts/pipeline")
     parser.add_argument("--image", default="dev.local/geolife-api:0.2.0-sqlite-demo")
+    parser.add_argument("--image-digest", help="Explicit container image digest (auto-parsed from @sha256: in --image)")
+    parser.add_argument("--cloud-git-commit", help="Git commit used to build the cloud container image")
+    parser.add_argument("--knative-namespace", help="Knative namespace serving the cloud Revisions")
+    parser.add_argument("--cloud-verification", type=Path, help="Path to GKE API/rollout verification JSON evidence")
     parser.add_argument("--skip-image-inspect", action="store_true", help="Allow registry-only checks without Docker; image ID stays unset")
     parser.add_argument("--output", type=Path, default=ROOT / "artifacts/cp2/mlflow/registration.json")
     parser.add_argument("--verify-model-uri", help=argparse.SUPPRESS)
@@ -241,6 +277,8 @@ def main():
     args.snapshot = args.snapshot.resolve()
     args.expected_root = args.expected_root.resolve()
     args.output = args.output.resolve()
+    if args.cloud_verification:
+        args.cloud_verification = args.cloud_verification.resolve()
     try:
         requirements = check_dependencies()
         if args.verify_model_uri:

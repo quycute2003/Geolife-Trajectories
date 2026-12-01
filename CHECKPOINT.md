@@ -1,8 +1,112 @@
 # Checkpoint dự án — GeoLife Home / Office / POI
 
-Cập nhật **2026-11-19**, Asia/Saigon. File này bàn giao ngữ cảnh sang chat mới.
+Cập nhật **2026-11-28**, Asia/Saigon. File này bàn giao ngữ cảnh sang chat mới.
 Đọc file này trước, sau đó xem code/artifacts liên quan đến yêu cầu mới. Một số mục trong
 PLAN/reports là nhật ký lịch sử; không coi trạng thái subset hoặc yêu cầu cũ là trạng thái hiện tại.
+
+## Bàn giao CP3 · Serving, Observability, Drift & Tổng kết cuối kỳ (2026-11-28)
+
+- **Tuần 5A · Sync vs Async trên GKE (`geolife-cp2`):** đã build & đẩy image CP3 lên Artifact Registry
+  `asia-southeast1-docker.pkg.dev/project-03fd42dd-48b7-4be5-842/geolife/geolife-inference@sha256:9fae6d05c2cdde611305e903f2075fd6817f4a59a5a724f34f8dba8f9972218e`,
+  triển khai Knative Revision `geolife-inference-cp3` (`dbscan-v1`) và `geolife-async` (ClusterIP,
+  `ASYNC_WORKERS=2`, `max_queue=64`). Chạy đủ **24/24 ô** (4 workload `117`, `101`, `125`, `153` ×
+  concurrency `1, 4, 8`; 432 request + 8 warm-up, **0 lỗi, 0 timeout**):
+  - Precomputed `153`: Sync đạt **17,10 req/s** (`p95 = 463,5 ms`) > Async `9,92 req/s`.
+  - Long `125` ở `C=8`: Sync 12/12 vượt 10 s (`p95 = 28,84 s`); Async trả `202` trong **`p95 = 300,7 ms`**
+    và giữ `processing p50 = 6,05 s`, nhưng `queue_wait p50 = 19,03 s` đẩy `job_e2e p95 = 38,76 s`.
+  - [Báo cáo Serving Benchmark](reports/cp3/serving_benchmark.md) · `artifacts/cp3/cp3_gke_benchmark.json`.
+- **Tuần 5B · Google Cloud Observability (Cloud Logging + Cloud Monitoring + Alerting):**
+  - Structured JSON logs + `GET /metrics` xác minh **`privacy_clean = true`** (0 tọa độ GPS, 0 `user_id`).
+  - Đã tạo 4 Log-based Metrics, Dashboard **`GeoLife CP3 · GKE Serving & Observability`** và 2 Alerting
+    Policies bằng `scripts/setup_gcp_observability.sh`. **Alert Policy 1 (`p95 > 5000 ms`) đã kích hoạt thật**
+    trên Google Cloud Console (`6.458,9 ms` lúc 14:44 và `9.688,4 ms` lúc 14:45 ngày 26/11; 0 lỗi 5xx).
+  - [Báo cáo Monitoring](reports/cp3/monitoring.md).
+- **Tuần 6 · Data Drift (182 user), False Alarms, Runbook & Tổng kết cuối kỳ:**
+  - Chạy đủ **182/182 user (24.177.772 điểm sạch)** với Reference + D1 (sparse 180 s) + D2 (mất 70% đêm) +
+    D3 (nhiễu 35 m RMS) + Early/Late split (`N=106`) + D0 bootstrap (500 lượt) → chứng minh 3 tầng giám sát
+    không thay thế nhau và cần cỡ mẫu tối thiểu `N ≥ 100` để false alarm < 5%.
+  - Đã viết [Phân tích Drift](reports/cp3/drift_analysis.md), [Runbook vận hành & lệnh dọn GCP](docs/cp3-runbook.md)
+    và [Báo cáo tổng kết cuối kỳ Tuần 6](reports/week6/summary.md).
+  - **Live Drift Alert trên GKE (2026-11-29):** đã chạy `setup_gcp_drift_alert.sh` + `trigger_gke_drift_demo.py`
+    qua `POST /v1/locations/infer` (0 byte ghi Cloud SQL): `baseline` 10/10 Home+Office `predicted` →
+    `d2_night_drop` 0/7 Home `predicted` (Office vẫn 7/7) → `d1_sparse` 0/8 Home/Office và 8/8 `zero_stays`,
+    đẩy 15 ca `home_status=unknown` (> ngưỡng 10/5 phút) lên Dashboard `GeoLife CP3 · Data & Output Drift Monitor`
+    và Alert Policy `GeoLife CP3 · Output Drift (Home Unknown Spike)` (`artifacts/cp3/drift/cloud_drift_demo_2026-11-29.json`).
+- **Lưu ý chi phí:** cụm GKE `geolife-cp2`, Cloud SQL `geolife-cp2-pg` và Cloud NAT đang chạy (~$0,27–$0,30/giờ);
+  chạy lệnh dọn trong `docs/cp3-runbook.md` ngay sau khi hoàn tất buổi demo.
+
+## Bàn giao CP2 trên Google Cloud
+
+### Trạng thái đã xác nhận ngày 2026-11-25
+
+- GKE Standard `geolife-cp2` tại `asia-southeast1-b`, namespace `geolife-knative`.
+  Hai node dùng IP riêng và kéo image qua Cloud NAT. Knative Serving và Kourier v1.24.0
+  phục vụ API nội bộ. Cả hai Service Kourier dùng `ClusterIP`.
+- Cloud SQL PostgreSQL 18, instance `geolife-cp2-pg`, database `geolife`, đã nạp
+  snapshot `geolife-1.3-full-v1` gồm **182 user, 24.876.978 điểm GPS và 108 kết quả tính trước**.
+  API nhận DSN chỉ đọc từ Secret `geolife-postgres`. Secret `geolife-ghcr` cấp quyền kéo image.
+- [GitHub Actions](https://github.com/quycute2003/Geolife-Trajectories/actions/runs/45549033917)
+  build target `postgres` từ commit `644b1432b0419ce98e186931af6b362f589b6fd0` trên nhánh
+  `cp2-publish-api`. Hai Revision dùng image
+  `ghcr.io/quycute2003/geolife-inference@sha256:a2d574de1623cd01c99d3977e7314bf52c859af4cc11b8a2cc97778230e8d4b9`.
+- Service `geolife-inference` Ready. Blue là `heuristic-v1`, Green là `dbscan-v1`.
+  URL live: `http://geolife-inference.geolife-knative.svc.cluster.local`
+  (context `gke_project-03fd42dd-48b7-4be5-842_asia-southeast1-b_geolife-cp2`).
+- **Đã chốt kiểm thử API, p95 và diễn tập promote/rollback trên GKE (2026-11-25):**
+  - **Canary 90/10:** 100/100 request user `101` thành công qua URL live, nhận **92 Blue / 8 Green**.
+  - **Kiểm thử API đầy đủ qua port-forward `kourier-internal`:** `/health` (200), `/version`
+    (200, `no-store`, đúng `config_sha256`), **khớp toàn bộ JSON CLI** (SHA-256 tuyệt đối) cho
+    `101` (13.738 điểm) và `153` (2.156.994 điểm) trên cả hai Revision, cùng ca biên `999` (404)
+    và `101` kiểu số (422).
+  - **Đo p95 đầu cuối riêng từng URL tag (`user_id="101"`, deadline 10 s, 100 lượt/model sau 1 warmup):**
+    Blue `heuristic-v1` đạt **100/100, 0 lỗi, 0 timeout, p95 2.242,8 ms** (warmup `1.968,1 ms`);
+    Green `dbscan-v1` đạt **100/100, 0 lỗi, 0 timeout, p95 2.126,2 ms** (warmup `10.847,6 ms`, tỷ lệ
+    Green/Blue **94,8%**). Cả hai đạt ngưỡng p95 ≤5 s và ≤120% sau warmup; lưu ý request lạnh sau
+    scale-to-zero có thể vượt 10 s.
+  - **Diễn tập `promote` 0/100 và `rollback` 100/0 trên cùng URL live:** `promote` đổi Route trong
+    **1,813 s** (xác minh live trả `dbscan-v1`, khớp toàn bộ JSON CLI cho `101` và `153`);
+    `rollback` đổi Route trong **1,910 s**, tổng rollback + kiểm tra API live **16,265 s** (gồm
+    `/health` đánh thức Blue `8.807,4 ms`; xác minh live trả `heuristic-v1`, khớp toàn bộ JSON CLI
+    cho `101` và `153`). **Trạng thái Route cuối:** Blue `100%`, gỡ tag `green`.
+  - [Bằng chứng cloud](reports/cp2/release.md#canary-trên-gke-ngày-2026-11-25) ·
+    JSON chi tiết: `artifacts/cp2/gke-cp2-verify-2026-11-25.json`.
+
+### Việc còn lại
+
+1. ~~**Chốt API trên GKE.**~~ Đã hoàn tất ngày 2026-11-25.
+2. ~~**Đo và diễn tập phát hành trên GKE.**~~ Đã hoàn tất ngày 2026-11-25 (Route hiện ở Blue 100%).
+3. ~~**Nối giao diện đặt xe và truy vết phiên bản.**~~ Đã hoàn tất ngày 2026-11-25/26:
+   - Đăng ký **MLflow v3 (`@heuristic-v1`)** và **v4 (`@dbscan-v1`)** vào `geolife-home-office`
+     (giữ v1/v2 lịch sử), tách rõ `data_snapshot_id=geolife-1.3-full-v1` và
+     `verification_snapshot_id=geolife-1.3-demo-v1`, gắn digest GHCR + Revision GKE + bằng chứng
+     GKE; cả hai `READY`, `cli_parity=passed` (`artifacts/cp2/mlflow/registration-gke.json`).
+   - Cập nhật `src/geolife_inference/ride_booking.py` (`--full-geolife-users`, `--registry-file`,
+     `--allow-cloudshell-preview`, 11/11 test pass) và kiểm tra qua **Cloud Shell Web Preview**
+     nối trực tiếp `kourier-internal` GKE: chọn người dùng `009`, chọn gợi ý **Nhà** (`40.00279,
+     116.34398`), màn hình **Xem lại chuyến đi** hiển thị bản đồ OpenStreetMap,
+     `Kourier / Knative · Blue · heuristic-v1 · geolife-1.3-full-v1` và
+     `MLflow v3 · Khớp metadata suy luận.`.
+   - Đã ghi bảng mapping `model → MLflow → Revision → image digest → cấu hình → snapshot` trong
+     [reports/cp2/release.md](reports/cp2/release.md#đồng-bộ-mlflow-với-bản-phát-hành-gke-ngày-2026-11-25).
+     (Nếu cần host UI/MLflow thường trực trên cloud thì làm riêng ở bước sau.)
+4. **Hoàn thiện bằng chứng bàn giao.** Cập nhật slide từ kết quả cloud đã kiểm chứng
+   (API parity, p95, promote/rollback, MLflow v3/v4, UI GKE). Chốt với người dùng thời gian giữ
+   hoặc dọn tài nguyên **GKE (`geolife-cp2`), Cloud SQL (`geolife-cp2-pg`) và Cloud NAT** để tránh
+   phát sinh chi phí sau buổi demo.
+
+Tiếp tục trên cụm hiện có. Cloud Shell đã được dùng để thao tác GKE, còn context mặc định của
+`scripts/knative_rollout.py` là `docker-desktop`. Truyền context GKE, namespace
+`geolife-knative` và `--snapshot geolife-1.3-full-v1` khi dùng script. Pod
+`geolife-snapshot-import-v2` phục vụ import tạm thời. Kiểm tra trạng thái trước khi dùng
+pod này để gọi thử API nội bộ. Snapshot đã nằm trong Cloud SQL.
+
+Tin nhắn mở chat mới trong workspace GeoLife:
+
+> Đọc `CHECKPOINT.md`, phần “Bàn giao CP2 trên Google Cloud”, và mục 5 của
+> `docs/cp2-implementation-plan.md`. Tiếp tục từ Route GKE hiện có, kiểm tra trạng thái
+> thực tế rồi đóng phần API cloud trước. Đối chiếu JSON CLI, đo p95 và thử promote/rollback
+> trên cùng URL live. Lưu bằng chứng và cập nhật checkpoint. Sau đó nối giao diện đặt xe và
+> đối chiếu metadata MLflow với bản GKE.
 
 ## Bàn giao giao diện đặt xe · 2026-11-19
 
@@ -56,13 +160,13 @@ Luồng: **GPS points → làm sạch → stays → clusters → temporal eviden
 - **CP2 đã kiểm chứng API v1 qua Docker và API v2 qua HTTP local.** V1 dùng lại pipeline 0.2.0,
   có mặc định 100 m/10 phút và preset thử nghiệm 150 m/10 phút. V2 nhận `user_id`, đọc PostgreSQL và đã
   trả kết quả khớp JSON CLI cho user `101`. [Plan CP02](docs/cp2-implementation-plan.md)
-- **Hướng CP2 hiện tại là Kubernetes local với Knative Serving + Kourier.** Hai Revision HTTP dùng
+- **Lượt diễn tập CP2 trên Kubernetes local với Knative Serving + Kourier.** Hai Revision HTTP dùng
   cùng snapshot SQLite. Blue là `heuristic-v1`, Green là `dbscan-v1`. Hai model trên cluster đã
   khớp CLI, canary có 100 request thành công và rollback về Blue đã được kiểm tra qua HTTP.
   Đã đo riêng hai bản sau warmup, xác minh promote sang Green và quan sát cả hai Revision từ 0 pod
   đến có pod Ready sau request suy luận. MLflow 3.18.0 tại localhost:5001 đã đăng ký hai bản `READY` và đối chiếu
   cả hai với JSON CLI cho toàn bộ snapshot demo.
-  [Bàn giao CP2 hiện tại](#bàn-giao-cp2-ngày-2026-11-17)
+  [Bàn giao diễn tập local](#bàn-giao-cp2-ngày-2026-11-17)
 - **Snapshot SQLite full cho bước cloud:** `geolife-1.3-full-v1` chứa 182 user, 18.670 trajectory
   và 24.876.978 điểm GPS tại `artifacts/cp2/sqlite-full/geolife.sqlite3` (3,51 GB).
   54 user vượt 100.000 điểm phục vụ từ kết quả CLI đã tính trên lịch sử đầy đủ của từng model.
@@ -87,10 +191,9 @@ Luồng: **GPS points → làm sạch → stays → clusters → temporal eviden
   Xem [hướng dẫn chạy lại](docs/cp2-knative-deploy.md#demo-postgresql-trên-docker-desktop),
   [kết quả rollout](reports/cp2/release.md#canary-knative-với-postgresql-ngày-2026-11-19)
   và [slide Checkpoint 2](exports/GeoLife-Checkpoint-2.html).
-- **Đợt đầu trên Google Cloud (22/11):** triển khai API nội bộ trên GKE + Knative/Kourier,
-  kéo image private từ GHCR và nạp snapshot đầy đủ vào Cloud SQL for PostgreSQL. Sau khi kiểm tra
-  hai Revision, canary và rollback, triển khai giao diện đặt xe và MLflow. Đã chuẩn bị
-  render manifest với image theo digest. Cần project và cụm GKE để chạy bản cloud.
+- **Google Cloud đã chạy API nội bộ trên GKE + Knative/Kourier và Cloud SQL PostgreSQL.**
+  Canary 90/10 đạt 100/100 request, quan sát 92 Blue / 8 Green.
+  [Bàn giao cloud hiện tại](#bàn-giao-cp2-trên-google-cloud)
   [Hướng dẫn triển khai](docs/cp2-knative-deploy.md#postgresql-cho-bản-cloud)
 - **Chiến lược phát hành CP2:** demo canary trên cùng URL. Kiểm tra ứng viên qua URL có tag,
   đưa 10% traffic sang ứng viên rồi chọn promote hoặc rollback. Tag `blue` là bản hiện tại,
@@ -117,8 +220,8 @@ Luồng: **GPS points → làm sạch → stays → clusters → temporal eviden
 
 - Workspace: `E:\QUY\Geolife-Trajectories`, PowerShell, kernel **Python (GeoLife)**, môi trường `.venv`.
 - Repo: https://github.com/quycute2003/Geolife-Trajectories.git, branch `main`, remote `origin`.
-- `HEAD` và ref `origin/main` lưu trên máy cùng ở **`24f05a1` — `chore: remove CP01 benchmark tests`**.
-  Các thay đổi CP2 đang ở working tree local. `CHECKPOINT.md` chưa được commit.
+- Khi bàn giao, `HEAD` local là `24f05a1`, ref `origin/main` lưu trên máy là `133fa49`,
+  còn `main` trên GitHub là `644b143`. Working tree có các thay đổi CP2 và UI đang làm.
 - Phiên bản package/core: **0.2.0**, khóa dependencies bằng `uv.lock`; Python hỗ trợ 3.11–3.13.
 - Dataset ZIP gốc: `C:\Users\QUY\Downloads\Geolife Trajectories 1.3.zip`.
 - Đã giải nén local tại **`data/Geolife Trajectories 1.3/`**. Không cần extract/download lại.
@@ -632,7 +735,6 @@ Nội dung bên dưới ghi trạng thái lịch sử tại thời điểm lập
 2. Kiểm tra `git status`, rồi chỉ đọc source/artifact liên quan; không tái tạo toàn bộ dự án.
 3. Dùng kết quả full-data hiện có; tiếp tục giải thích hoặc sửa đúng phần người dùng yêu cầu.
 4. Cập nhật checkpoint khi có thay đổi đáng kể về rule, tiến độ, version hoặc quyết định.
-5. Khi tiếp tục CP2, đọc [bàn giao ngày 17/11](#bàn-giao-cp2-ngày-2026-11-17) và
-   [hướng dẫn Knative](docs/cp2-knative-deploy.md). Kiểm tra context `docker-desktop`, rồi chạy
-   từ bước khởi tạo cluster và deploy Blue nếu chưa có kết quả in-cluster. Dùng lại snapshot
-   SQLite và JSON CLI đã lưu khi kiểm tra bản đóng gói. [Kế hoạch CP2](docs/cp2-implementation-plan.md)
+5. Khi tiếp tục CP2, bắt đầu ở [bàn giao Google Cloud](#bàn-giao-cp2-trên-google-cloud) và
+   [mục kiểm chứng cloud](docs/cp2-implementation-plan.md#5-kiểm-chứng-bản-triển-khai-google-cloud).
+   Kết quả diễn tập cũ nằm trong [hướng dẫn Knative](docs/cp2-knative-deploy.md).

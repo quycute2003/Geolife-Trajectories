@@ -1,16 +1,17 @@
 # Kế hoạch CP2 · Triển khai và phát hành canary cho GeoLife
 
-Cập nhật **2026-11-24**. CP2 bàn giao API gợi ý điểm đến, hai phiên bản model truy vết được
+Cập nhật **2026-11-25**. CP2 bàn giao API gợi ý điểm đến, hai phiên bản model truy vết được
 và bằng chứng scale-to-zero, canary, promote và rollback. Đã diễn tập trên Docker Desktop với
-Knative Serving, Kourier và PostgreSQL local. Bước còn lại là kiểm chứng API nội bộ trên GKE
-với Cloud SQL for PostgreSQL. Yêu cầu AWS ban đầu được ghi trong [quy trình đã thử](cp2-sqlite-deploy.md).
+Knative Serving, Kourier và PostgreSQL local. API nội bộ đã chạy trên GKE với Cloud SQL
+for PostgreSQL và đã thử canary 90/10. Mục 5 ghi bằng chứng và việc còn lại.
+Yêu cầu AWS ban đầu được ghi trong [quy trình đã thử](cp2-sqlite-deploy.md).
 
 Client gửi `user_id` tại `POST /v2/locations/infer`. API đọc lịch sử GeoLife rồi trả gợi ý
 Home, Office, POI và metadata bản thực thi. Hai Revision dùng cùng snapshot PostgreSQL
 `geolife-1.3-full-v1` và cấu hình `baseline-v1`. Các lượt kiểm tra SQLite dùng snapshot demo
 `geolife-1.3-demo-v1` được ghi lại ở các mục bên dưới.
 
-Bản cloud đã chốt PostgreSQL cho hai Revision. Nạp snapshot `geolife-1.3-full-v1` và kết quả
+Bản cloud đã nạp snapshot `geolife-1.3-full-v1` và kết quả
 đã tính cho các lịch sử dài bằng `scripts/import_postgres.py --sqlite`. API dùng cùng request
 `user_id`. Xem [hướng dẫn PostgreSQL](cp2-knative-deploy.md#postgresql-cho-bản-cloud).
 
@@ -111,15 +112,28 @@ Shadow là phương án tham chiếu. Bản hiện tại trả lời client và 
 
 ## 5. Kiểm chứng bản triển khai Google Cloud
 
-- [ ] Push image API target `postgres` lên GHCR ở chế độ private và lưu image digest.
-- [ ] Nạp snapshot `geolife-1.3-full-v1` vào Cloud SQL với 182 user, 24.876.978 điểm GPS
+- [x] Push image API target `postgres` lên GHCR và triển khai từ digest đã xác minh trong
+  log GitHub Actions. GKE dùng Secret `geolife-ghcr` để kéo image.
+- [x] Nạp snapshot `geolife-1.3-full-v1` vào Cloud SQL với 182 user, 24.876.978 điểm GPS
   và 108 kết quả tính trước. Hai Revision dùng chung snapshot và tài khoản chỉ đọc.
-- [ ] Triển khai Knative/Kourier trên GKE. Kiểm tra `/health`, `/version` và đối chiếu API
-  v2 với JSON CLI cho user `101` và `153` trên cả hai Revision.
-- [ ] Chạy canary 90/10 trên cùng URL. Lưu số lượt theo model, tỷ lệ lỗi và p95. Kiểm chứng
-  promote lên 100% ứng viên và rollback về 100% bản ban đầu trên URL đó.
-- [ ] Ghi image digest, snapshot, phiên bản model và kết quả kiểm tra cloud vào báo cáo CP2.
+- [x] Triển khai Knative/Kourier trên GKE. Kiểm tra HTTP 200, model, snapshot và số điểm
+  cho user `101` và `153` qua URL preview của hai Revision.
+- [x] Chạy canary 90/10 trên cùng URL. Quan sát 92 `heuristic-v1`, 8 `dbscan-v1`, 0 lỗi
+  với 100 request. Route giữ trọng số 90/10 sau khi chạy.
+- [x] Ghi digest, snapshot, phiên bản model và kết quả canary vào báo cáo CP2.
+- [x] Kiểm tra riêng `/health`, `/version` và đối chiếu đầy đủ JSON CLI cho user
+  `101` và `153` trên cả hai Revision GKE (khớp SHA-256 tuyệt đối cả 4 cặp và qua ca 404/422).
+- [x] Đo p95, lỗi, timeout và cỡ mẫu theo model trên GKE (100/100 mỗi bản, 0 lỗi, 0 timeout
+  ở deadline 10 s sau warmup; p95 Blue `2.242,8 ms`, Green `2.126,2 ms`, tỷ lệ 94,8%). Diễn tập
+  promote 0/100 (`1,813 s`) và rollback 100/0 (`1,910 s`, tổng kèm kiểm tra `16,265 s`), xác minh
+  khớp toàn bộ JSON CLI cho `101` và `153` sau mỗi lần đổi trên cùng URL live; Route cuối ở Blue 100%.
+- [x] Nối giao diện đặt xe với API GKE qua Cloud Shell Web Preview (`ride_booking.py --knative`),
+  kiểm tra luồng người dùng `009` → chọn **Nhà** → **Xem lại chuyến đi** với bản đồ OpenStreetMap
+  và đồng bộ MLflow v3 (`@heuristic-v1`) / v4 (`@dbscan-v1`) khớp `geolife-1.3-full-v1`.
+- [ ] Cập nhật slide từ kết quả cloud đã kiểm chứng và chốt thời gian giữ/dọn tài nguyên GKE,
+  Cloud SQL và Cloud NAT.
 
+[Bằng chứng cloud](../reports/cp2/release.md#canary-trên-gke-ngày-2026-11-25) ·
 [Các lệnh triển khai và kiểm chứng](cp2-knative-deploy.md#postgresql-cho-bản-cloud)
 
 ## 6. Kết quả triển khai trước khi đổi hướng

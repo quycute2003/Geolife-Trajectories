@@ -1,0 +1,109 @@
+# CP3 async serving with durable delivery: Pub/Sub carries job IDs, Cloud SQL keeps job state.
+# Render with: python scripts/render_gke_api.py --async-pubsub-image <AR or GHCR digest> --project <PROJECT_ID>
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: geolife-async
+  namespace: geolife-knative
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: geolife-async
+  namespace: geolife-knative
+  labels:
+    app: geolife-async
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: geolife-async
+  template:
+    metadata:
+      labels:
+        app: geolife-async
+    spec:
+      serviceAccountName: geolife-async
+      containers:
+        - name: async-gateway
+          image: registry.example.invalid/geolife/inference:0.2.0-postgres
+          command: ["/app/.venv/bin/python", "-m", "geolife_inference.async_jobs", "--host", "0.0.0.0", "--port", "8080"]
+          env:
+            - name: ASYNC_BACKEND
+              value: pubsub
+            - name: ASYNC_ROLE
+              value: gateway
+            - name: PUBSUB_PROJECT
+              value: PROJECT_ID
+            - name: PUBSUB_TOPIC
+              value: geolife-async-jobs
+            - name: PUBSUB_SUBSCRIPTION
+              value: geolife-async-jobs-worker
+            - name: ASYNC_POSTGRES_DSN
+              valueFrom:
+                secretKeyRef:
+                  name: geolife-async-postgres
+                  key: dsn
+            - name: UPSTREAM_INFER_URL
+              value: http://geolife-inference.geolife-knative.svc.cluster.local/v2/locations/infer
+            - name: UPSTREAM_TIMEOUT_S
+              value: "60"
+            - name: ASYNC_WORKERS
+              value: "2"
+            - name: ASYNC_MAX_QUEUE_SIZE
+              value: "64"
+            - name: GEOLIFE_STRUCTURED_LOGS
+              value: "1"
+          ports:
+            - containerPort: 8080
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {cpu: 500m, memory: 512Mi}
+          readinessProbe:
+            httpGet: {path: /health, port: 8080}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: geolife-async-worker
+  namespace: geolife-knative
+  labels:
+    app: geolife-async-worker
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: geolife-async-worker
+  template:
+    metadata:
+      labels:
+        app: geolife-async-worker
+    spec:
+      serviceAccountName: geolife-async
+      terminationGracePeriodSeconds: 70
+      containers:
+        - name: async-worker
+          image: registry.example.invalid/geolife/inference:0.2.0-postgres
+          command: ["/app/.venv/bin/python", "-m", "geolife_inference.async_jobs", "--host", "0.0.0.0", "--port", "8080"]
+          env: []  # filled by render_gke_api.py from the gateway env with ASYNC_ROLE=worker
+          ports:
+            - containerPort: 8080
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {cpu: 500m, memory: 512Mi}
+          readinessProbe:
+            httpGet: {path: /health, port: 8080}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: geolife-async
+  namespace: geolife-knative
+spec:
+  type: ClusterIP
+  selector:
+    app: geolife-async
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8080

@@ -20,7 +20,8 @@ class GeoLifeModel(mlflow.pyfunc.PythonModel):
         if snapshot_sha256 != manifest["snapshot_sha256"]:
             raise ValueError("The packaged GPS snapshot does not match the manifest.")
         self.history = SQLiteHistory(snapshot)
-        if self.history.snapshot_id != manifest["data_snapshot_id"]:
+        expected_bundle_snapshot = manifest.get("verification_snapshot_id") or manifest["data_snapshot_id"]
+        if self.history.snapshot_id != expected_bundle_snapshot:
             raise ValueError("The packaged GPS snapshot ID does not match the manifest.")
         self.config = Config(**manifest["config"])
         if self.config.version_metadata()["config_sha256"] != manifest["config_sha256"]:

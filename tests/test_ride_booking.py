@@ -142,3 +142,57 @@ def test_launcher_serves_the_verified_user_list_without_requerying_postgres():
     result = call(app, "/booking/users")
     assert result["status"] == 200
     assert result["body"] == {"user_ids": ["001", "101"], "serving": "knative"}
+
+
+def test_registry_file_matches_cloud_snapshot_metadata(tmp_path):
+    reg_file = tmp_path / "registration-gke.json"
+    reg_file.write_text(json.dumps({
+        "registered_model": "geolife-home-office",
+        "models": [{
+            "algorithm": "dbscan-v1",
+            "registry_version": "4",
+            "manifest": {
+                "model_version": "dbscan-v1",
+                "pipeline_version": "0.2.0",
+                "config_sha256": "abc123",
+                "data_snapshot_id": ride_booking.FULL_SNAPSHOT,
+            },
+        }],
+    }), encoding="utf-8")
+    history = SimpleNamespace(snapshot_id=ride_booking.FULL_SNAPSHOT)
+    app = ride_booking.create_booking_app(
+        history, knative=(18081, "geolife-inference.geolife-knative.svc.cluster.local"),
+        registry_file=reg_file, user_ids=["101"],
+    )
+    result = call(app, "/booking/registry?algorithm=dbscan-v1")
+    assert result["status"] == 200
+    assert result["body"] == {
+        "name": "geolife-home-office",
+        "version": "4",
+        "status": "READY",
+        "source": "snapshot",
+        "algorithm": "dbscan-v1",
+        "snapshot": ride_booking.FULL_SNAPSHOT,
+        "config_sha256": "abc123",
+        "pipeline_version": "0.2.0",
+    }
+
+
+def test_cloudshell_preview_host_allowlist():
+    history = SimpleNamespace(snapshot_id=ride_booking.FULL_SNAPSHOT)
+    app = ride_booking.create_booking_app(
+        history, knative=(18081, "geolife-inference.geolife-knative.svc.cluster.local"),
+        user_ids=["101"], allow_host_suffixes=(".cloudshell.dev",),
+    )
+
+    def call_host(host):
+        environ = {}
+        setup_testing_defaults(environ)
+        environ.update(HTTP_HOST=host, PATH_INFO="/booking/users", QUERY_STRING="", REQUEST_METHOD="GET")
+        response = {}
+        body = b"".join(app(environ, lambda status, headers: response.update(status=int(status.split()[0]))))
+        return response["status"], json.loads(body)
+
+    assert call_host("8080-cs-12345.cs-asia-southeast1.cloudshell.dev")[0] == 200
+    assert call_host("evil.example.com")[0] == 403
+    assert call_host(".cloudshell.dev")[0] == 403

@@ -610,36 +610,31 @@ triển khai bản đã kiểm chứng và kiểm tra lại endpoint tại đó.
 **Giao diện demo sản phẩm.** Làm web đặt xe với gợi ý Nhà/Công ty/POI và thử A/B hai model dựa
 trên việc khách xác nhận chuyến bằng gợi ý. Xem [plan giao diện đặt xe](docs/ride-booking-ui-plan.md).
 
-### Tuần 5 — Serving và đo latency/error (CP3, chưa triển khai)
+### Tuần 5 — Serving và đo latency/error (CP3, đã hoàn tất trên GKE ngày 2026-11-26)
 
 **Câu hỏi cốt lõi:** sync trả kết quả lúc nào, async trả cái gì trước? Queue/wait time khác
 processing time thế nào? p50/p95 và throughput trả lời những câu hỏi khác nhau ra sao?
 
-- [ ] Định nghĩa request sizes, concurrency, repetitions/warm-up và timing boundaries trước khi đo.
-- [ ] Thí nghiệm sync và async trên cùng workload có kiểm soát; chỉ thêm job/queue khi tới chặng này.
-- [ ] Notebook/plots: latency distribution, p50/p95, throughput và error rates theo workload;
-  phân biệt end-to-end/queue/processing times và các trường hợp timeout.
-- [ ] Theo dõi request latency, error rate và input/output quality, tránh ghi GPS cá nhân vào logs.
-- [ ] Đọc chart rồi giải thích trade-offs; không kết luận async luôn nhanh hơn hoặc dùng một lần đo làm benchmark.
+- [x] Định nghĩa request sizes (`117`, `101`, `125`, `153`), concurrency (`1, 4, 8`), repetitions/warm-up và timing boundaries trước khi đo (`docs/cp3-implementation-plan.md`).
+- [x] Thí nghiệm sync (`geolife-inference-cp3`) và async (`geolife-async`, queue + 2 workers) trên cùng workload kiểm soát trên GKE (24/24 ô, 432 request, 0 lỗi, 0 timeout).
+- [x] Biểu đồ & phân tích: latency p50/p95, throughput và phân rã DB/Pipeline/Overhead vs Queue Wait/Processing (`reports/cp3/serving_benchmark.md`, charts `01`–`03`).
+- [x] Google Cloud Observability (Cloud Logging structured JSON, 4 Log-based Metrics, Dashboard & 2 Alert Policies) + `/metrics`, kiểm chứng 0 tọa độ GPS / 0 `user_id` trong log (`reports/cp3/monitoring.md`).
+- [x] Đọc chart và giải thích trade-offs (Sync thắng cho precomputed `153`; Async trả `202` trong ~300 ms nhưng `job_e2e` chậm hơn Sync ở C=8 với `W=2`).
 
-**Sản phẩm:** benchmark tái lập được, serving comparison và dashboard/monitoring cơ bản.
-**Điều kiện chuyển bước:** giải thích được các phép đo, mẫu số, điều kiện thí nghiệm và giới hạn kết luận.
+**Sản phẩm:** benchmark tái lập (`artifacts/cp3/cp3_gke_benchmark.json`), báo cáo serving và Google Cloud Observability Dashboard/Alerting đã kích hoạt thực tế.
 
-### Tuần 6 — Drift, alerts và tổng kết end-to-end (CP3, chưa triển khai)
+### Tuần 6 — Drift, alerts và tổng kết end-to-end (CP3, đã hoàn tất ngày 2026-11-28)
 
 **Câu hỏi cốt lõi:** dữ liệu thay đổi thế nào là đáng quan tâm? Drift có chứng minh model sai không?
 Alert cần hành động gì? Dữ liệu lịch sử tĩnh khác luồng production đang thay đổi ở đâu?
 
-- [ ] Chọn reference/current windows và metrics có lý do: sampling/gaps, coverage, spatial/temporal features,
-  noise/unknown rates; phân biệt data drift, chất lượng input và model performance.
-- [ ] Tạo kịch bản thay đổi mô phỏng được ghi rõ (ví dụ logging thưa hơn hoặc đổi temporal coverage),
-  giữ baseline đối chứng và không mô tả simulation là sự kiện production thật.
-- [ ] Notebook/plots trước/sau, đo phản ứng của detector và thử alert thresholds/false alarms.
-- [ ] Thiết lập alert cơ bản và runbook: khi nào báo, người nhận làm gì, khi nào rollback hoặc điều tra dữ liệu.
-- [ ] Demo end-to-end có monitoring, tổng kết failure cases/limitations/cost; presentation tuần 6 ở `reports/week6/`.
+- [x] Chọn reference/current windows và 3 tầng chỉ số (sampling/gaps, night/work coverage, stays/DBSCAN noise, Home/Office `unknown` rate); tách rõ data drift vs model performance (`reports/cp3/drift_analysis.md`).
+- [x] Chạy kịch bản mô phỏng D1 (sparse 180 s), D2 (mất 70% đêm), D3 (nhiễu 35 m RMS) + tách thời gian tự nhiên Early/Late trên đủ 182 user GeoLife (`scripts/run_cp3_drift_experiment.py`).
+- [x] Biểu đồ trước/sau (`04`–`06`), kiểm tra phản ứng 3 tầng và đo false alarm rate D0 (500 lượt bootstrap) ở `N = 50, 100, 182`.
+- [x] Thiết lập alert & runbook vận hành (`docs/cp3-runbook.md`, kèm gói live Drift Alert cho GKE `scripts/setup_gcp_drift_alert.sh` + `scripts/trigger_gke_drift_demo.py`).
+- [x] Tổng kết end-to-end CP1 → CP2 → CP3, failure cases, giới hạn, ước tính chi phí & lệnh dọn GCP tại `reports/week6/summary.md`.
 
-**Sản phẩm:** drift experiment, alerts/runbook, service demo và presentation tổng kết.
-**Điều kiện hoàn tất:** người dùng tự trình bày được hệ thống, tái lập demo và giải thích điều chưa chứng minh.
+**Sản phẩm:** thí nghiệm drift 182 user, alerts/runbook, báo cáo tổng kết cuối kỳ và gói demo live Cloud Monitoring.
 
 Các tuần 3–6 hiện chỉ là kế hoạch học và tiêu chí đầu ra; không có hạ tầng/API/monitoring mới được tạo.
 

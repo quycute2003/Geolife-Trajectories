@@ -167,6 +167,91 @@ checkpoint khi khởi động lại. Lượt hoàn tất dùng một instance n�
 `artifacts/cp2/postgres-knative-rehearsal/data`. Xem `artifacts/cp2/knative-postgres-rollout.log`
 cho lần đầu và `artifacts/cp2/knative-postgres-restored.log` cho lần hoàn tất.
 
+## Canary trên GKE ngày 2026-11-25
+
+Cụm GKE `geolife-cp2` chạy Knative Serving và Kourier v1.24.0 tại `asia-southeast1-b`
+(context `gke_project-03fd42dd-48b7-4be5-842_asia-southeast1-b_geolife-cp2`).
+Service `geolife-inference` trong namespace `geolife-knative` phục vụ nội bộ tại URL live
+`http://geolife-inference.geolife-knative.svc.cluster.local`. Hai Revision `geolife-inference-blue`
+(`heuristic-v1`) và `geolife-inference-green` (`dbscan-v1`) dùng cùng snapshot `geolife-1.3-full-v1`
+trên Cloud SQL PostgreSQL 18. Log import ghi 182 user, 24.876.978 điểm GPS và 108 kết quả tính trước.
+
+Build target `postgres` từ commit `644b1432b0419ce98e186931af6b362f589b6fd0` xác minh
+container tải được API và driver PostgreSQL, rồi đẩy image
+`ghcr.io/quycute2003/geolife-inference@sha256:a2d574de1623cd01c99d3977e7314bf52c859af4cc11b8a2cc97778230e8d4b9`.
+[Kết quả GitHub Actions](https://github.com/quycute2003/Geolife-Trajectories/actions/runs/45549033917)
+
+### Kiểm thử API và đối chiếu toàn bộ JSON CLI trên GKE
+
+Qua port-forward `kourier-internal` từ Cloud Shell (`2026-11-25T09:25:23Z`), khi Route đang ở
+trọng số 90/10, hai URL tag
+`http://blue-geolife-inference.geolife-knative.svc.cluster.local` và
+`http://green-geolife-inference.geolife-knative.svc.cluster.local` cùng được kiểm tra đầy đủ:
+
+- `/health` trả HTTP `200` và `{"status":"ok"}` trên cả hai Revision (Blue `10.681,3 ms`,
+  Green `9.884,2 ms` sau trạng thái rảnh).
+- `/version` trả HTTP `200` kèm `Cache-Control: no-store`, `pipeline_version=0.2.0`,
+  `config_version=baseline-v1`, `config_sha256=a1e6ce4aac7398df9df9f66d768fcafee50cea241f94bc48654e4717ea5dc6ea`
+  và `model_version` tương ứng (`heuristic-v1` ở Blue, `dbscan-v1` ở Green), khớp metadata trong
+  response suy luận.
+- `POST /v2/locations/infer` cho user `101` (13.738 điểm, suy luận khi gọi) và `153` (2.156.994 điểm,
+  kết quả tính trước) đều trả HTTP `200`, `Cache-Control: no-store`, `data_snapshot_id=geolife-1.3-full-v1`
+  và **khớp toàn bộ JSON CLI** (SHA-256 chuẩn hóa và SHA-256 JSON gốc khớp tuyệt đối cả bốn cặp
+  user/model, gồm `inference_id`):
+  - Blue `heuristic-v1`: `101` (29 stays, 13 cụm, Home `unknown`, Office `unknown`, `1.927,8 ms`),
+    `153` (497 stays, 281 cụm, Home `unknown`, Office `unknown`, `2.790,1 ms`).
+  - Green `dbscan-v1`: `101` (29 stays, 3 cụm, Home `predicted`, Office `unknown`, `1.655,0 ms`),
+    `153` (497 stays, 17 cụm, Home `unknown`, Office `predicted`, `863,0 ms`).
+- Các ca biên qua trên cả hai Revision: `user_id="999"` trả HTTP `404` (`user_not_found`),
+  `user_id=101` (kiểu số) trả HTTP `422` (`validation_error`).
+
+### Lượt canary 90/10
+
+Lượt canary gọi `POST /v2/locations/infer` cho user `101` 100 lần qua cùng URL live
+và ghi nhận 100 lượt thành công, 0 lỗi.
+
+| Revision | Trọng số Route | Request thực tế |
+| --- | ---: | ---: |
+| Blue `heuristic-v1` | 90% | 92/100 |
+| Green `dbscan-v1` | 10% | 8/100 |
+
+Lượt này xác minh phân luồng qua cả hai Revision trên cùng URL live với tỷ lệ quan sát 92/8.
+
+### Đo p95 đầu cuối theo từng model trên GKE
+
+Đo riêng từng URL tag tuần tự qua port-forward `kourier-internal` với cùng request
+`POST /v2/locations/infer` cho user `101` (13.738 điểm), 1 lượt warmup loại khỏi p95 và **100 lượt đo**
+mỗi model với deadline phía client **10 giây** (tính p95 theo nearest rank).
+
+| Model | Warmup (loại khỏi p95) | Thành công | Lỗi HTTP | Timeout (>10 s) | Min (ms) | p50 (ms) | p95 (ms) | Max (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Blue `heuristic-v1` | 1.968,1 ms | 100/100 | 0 | 0 | 1.513,1 | 1.918,4 | 2.242,8 | 2.335,4 |
+| Green `dbscan-v1` | 10.847,6 ms | 100/100 | 0 | 0 | 1.470,9 | 1.706,3 | 2.126,2 | 2.383,2 |
+
+- **Đối chiếu ngưỡng đề xuất (workload user `101` sau warmup):** đạt cỡ mẫu 100/100 mỗi bản,
+  0% lỗi HTTP (≤1%), 0 timeout ở deadline 10 giây, p95 cả hai bản đều dưới 5 giây
+  (`2.242,8 ms` và `2.126,2 ms`) và p95 `dbscan-v1` bằng **94,8%** p95 `heuristic-v1` (≤120%).
+- **Lưu ý thực tế:** lượt warmup của Green sau thời gian rảnh mất `10.847,6 ms` (vượt 10 giây),
+  tương tự `/health` đầu tiên của Blue (`10.681,3 ms`) và Green (`9.884,2 ms`), phản ánh chi phí
+  khởi động lại pod khi scale-to-zero; cần tính tới warmup hoặc `minScale` nếu production yêu cầu
+  deadline 10 giây cho cả request lạnh. Phép đo trên GKE mới chạy tuần tự cho `user_id="101"`;
+  các độ dài lịch sử khác và tải đồng thời chưa đo p95 100 lượt trên cloud.
+
+### Diễn tập promote 0/100 và rollback 100/0 trên GKE
+
+Thực hiện liên tiếp trên **cùng URL live** `http://geolife-inference.geolife-knative.svc.cluster.local`:
+
+| Bước | Trọng số Route | Thời gian đổi Route | Kết quả kiểm tra trên URL live |
+| --- | --- | ---: | --- |
+| Promote | Blue `0%` / Green `100%` | `1,813 s` | HTTP `200`, `/health` (`144,7 ms`), `/version` = `dbscan-v1` (`153,8 ms`), `geolife-1.3-full-v1`, khớp toàn bộ JSON CLI cho `101` (`1.839,6 ms`) và `153` (`647,1 ms`), qua ca 404/422. |
+| Rollback | Blue `100%` (gỡ tag `green`) | `1,910 s` | HTTP `200`, `/health` (`8.807,4 ms` sau khi Blue rảnh), `/version` = `heuristic-v1` (`157,4 ms`), `geolife-1.3-full-v1`, khớp toàn bộ JSON CLI cho `101` (`1.625,6 ms`) và `153` (`3.398,5 ms`), qua ca 404/422. |
+
+Tổng thời gian rollback kèm toàn bộ lượt kiểm tra API live là **16,265 giây** (gồm 1,910 giây đổi Route
+và 8,807 giây đánh thức pod Blue ở lệnh `/health` đầu tiên). Sau diễn tập, Route bàn giao ở trạng thái
+**Blue (`geolife-inference-blue`, `heuristic-v1`) = 100%** trên URL live
+`http://geolife-inference.geolife-knative.svc.cluster.local` (tag `green` đã được gỡ theo đúng hành vi
+`knative_rollout.py rollback`). Bằng chứng JSON đầy đủ lưu tại `artifacts/cp2/gke-cp2-verify-2026-11-25.json`.
+
 ## Kiểm tra gói MLflow ngày 2026-11-18
 
 Đã tạo script `scripts/register_mlflow_models.py` và wrapper thực thi
@@ -182,12 +267,45 @@ user `101`, `117`, `125`, `145`, tổng 120.508 GPS points. Cả hai bản khớ
 model sau khi xóa artifact nguồn và từ chối snapshot/config trong bundle bị sửa.
 
 Lượt đăng ký vào server local tại `http://127.0.0.1:5001` đã hoàn tất. Trong
-`geolife-home-office`, alias `heuristic-v1` trỏ version 1 và alias `dbscan-v1` trỏ version 2.
-Cả hai `READY`, run `FINISHED`, tag `cli_parity=passed`. Báo cáo
-`artifacts/cp2/mlflow/registration.json` xác nhận hai bản tải lại đều khớp CLI trên toàn bộ
-snapshot demo. Cả hai ghi ID image local
-`sha256:9af6aa69e5b48342e37b566c6b01b8e7489db523c91d65527f8c9cfc13ba864e`.
-Tên Knative Revision trong manifest là liên kết khai báo. Đối chiếu registry sử dụng gói model đã lưu.
+`geolife-home-office`, bản lịch sử ngày 2026-11-18 là version 1 (`heuristic-v1`) và version 2
+(`dbscan-v1`) gắn snapshot SQLite demo `geolife-1.3-demo-v1` và ID image local
+`sha256:9af6aa69e5b48342e37b566c6b01b8e7489db523c91d65527f8c9cfc13ba864e` (lưu trong
+`artifacts/cp2/mlflow/registration.json`).
+
+### Đồng bộ MLflow với bản phát hành GKE ngày 2026-11-25
+
+Để xử lý chênh lệch giữa snapshot demo trong MLflow v1/v2 với snapshot full trên Cloud SQL GKE
+(không nhồi file SQLite full 3,51 GB vào artifact store), đã đăng ký **version 3** và **version 4**
+vào `geolife-home-office` và chuyển alias `@heuristic-v1` → v3, `@dbscan-v1` → v4 (giữ v1/v2 làm
+lịch sử). Mỗi bundle vẫn giữ gói pyfunc nhẹ để tải lại trong tiến trình mới ngoài repo và kiểm
+chứng khớp toàn bộ JSON CLI trên 4 user kiểm chứng (`verification_snapshot_id=geolife-1.3-demo-v1`,
+120.508 điểm), đồng thời gắn bằng chứng kiểm thử GKE (`artifacts/cp2/gke-cp2-verify-2026-11-25.json`)
+và metadata bản cloud (`data_snapshot_id=geolife-1.3-full-v1`, digest GHCR, Revision GKE).
+Cả v3 và v4 đều `READY`, `cli_parity=passed`; báo cáo lưu tại
+`artifacts/cp2/mlflow/registration-gke.json`.
+
+#### Bảng truy vết phiên bản trên GKE
+
+| Model (`model_version`) | MLflow version & alias | MLflow Run ID | Knative Revision (`geolife-knative`) | Image digest GHCR | Cấu hình (`config_version` / `config_sha256`) | Snapshot phục vụ / kiểm chứng |
+| --- | --- | --- | --- | --- | --- | --- |
+| `heuristic-v1` (Blue) | `v3` · `@heuristic-v1` (`READY`, `cli_parity=passed`) | `05b39587aca84b4fafed7acf0d7b4d04` | `geolife-inference-blue` | `ghcr.io/quycute2003/geolife-inference@sha256:a2d574de1623cd01c99d3977e7314bf52c859af4cc11b8a2cc97778230e8d4b9` (commit `644b143`) | `baseline-v1` · `a1e6ce4aac7398df9df9f66d768fcafee50cea241f94bc48654e4717ea5dc6ea` | Phục vụ: `geolife-1.3-full-v1` (Cloud SQL, 182 user) · Bundle kiểm chứng: `geolife-1.3-demo-v1` (4 user) |
+| `dbscan-v1` (Green) | `v4` · `@dbscan-v1` (`READY`, `cli_parity=passed`) | `c1bec8d7d91448d798c1384cbc493365` | `geolife-inference-green` | `ghcr.io/quycute2003/geolife-inference@sha256:a2d574de1623cd01c99d3977e7314bf52c859af4cc11b8a2cc97778230e8d4b9` (commit `644b143`) | `baseline-v1` · `a1e6ce4aac7398df9df9f66d768fcafee50cea241f94bc48654e4717ea5dc6ea` | Phục vụ: `geolife-1.3-full-v1` (Cloud SQL, 182 user) · Bundle kiểm chứng: `geolife-1.3-demo-v1` (4 user) |
+
+### Kiểm tra giao diện đặt xe nối Knative trên GKE ngày 2026-11-26
+
+Đã chạy `ride_booking.py --knative --namespace geolife-knative --snapshot geolife-1.3-full-v1 --full-geolife-users --allow-cloudshell-preview`
+trong Cloud Shell (port-forward `kourier-internal` cổng `18081` → `http://geolife-inference.geolife-knative.svc.cluster.local`,
+kèm snapshot metadata MLflow v3/v4 từ `artifacts/cp2/mlflow/registry-gke-snapshot.json`) và mở qua
+**Cloud Shell Web Preview** (cổng `8080`).
+
+- Chọn **Người dùng `009`** trên Route Blue 100% (`heuristic-v1`): API GKE trả gợi ý **Nhà** tại
+  tọa độ `40.00279, 116.34398` (điểm đón mô phỏng `40.00499, 116.34118`), hiển thị bản đồ nền
+  OpenStreetMap cùng hai ghim và màn hình **Xem lại chuyến đi** với nút **Xác nhận chuyến mô phỏng**.
+- Mục **Phiên bản gợi ý** hiển thị đúng `Kourier / Knative · Blue · heuristic-v1 · geolife-1.3-full-v1`
+  và **`MLflow v3 · Khớp metadata suy luận.`** (hết lệch metadata so với bản v1/v2 trước đó).
+- Ghi nhận thực tế: ở lần tải đầu tiên, kết nối tới `tile.openstreetmap.org` vượt timeout 8 giây nên
+  UI tự chuyển sang lưới tọa độ dự phòng vẫn giữ đủ ghim; sau khi đổi kích thước khung hình (mở
+  DevTools), bản đồ nền OpenStreetMap tải và hiển thị bình thường.
 
 ## Ngưỡng canary đề xuất cho demo
 
