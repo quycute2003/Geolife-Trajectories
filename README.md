@@ -5,9 +5,9 @@ và các địa điểm thường ghé (POI).
 
 ## Slide báo cáo cuối kỳ
 
-Bộ slide CP1–CP3 gồm 27 trang, lưu trong `docs/`.
+Bộ slide CP1–CP3 lưu trong `docs/`.
 
-- [Tải bản PowerPoint (.pptx)](docs/GeoLife-BaoCao-CuoiKy-CP1-CP3.pptx) để chỉnh sửa hoặc trình chiếu.
+- [Tải bản PowerPoint mới nhất (.pptx)](docs/GeoLife-BaoCao-CuoiKy-CP1-CP3.pptx), gồm 25 trang.
 - [Tải bản HTML](docs/GeoLife-BaoCao-CuoiKy-CP1-CP3.html) để mở trong trình duyệt. Dùng phím mũi tên để chuyển trang và phím **N** để xem ghi chú.
 
 ## Pipeline
